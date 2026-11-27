@@ -33,7 +33,7 @@
     let from = parseInt(m[1], 10);
     let to = parseInt(m[2], 10);
     if (from > to) [from, to] = [to, from];
-    if (to - from + 1 > MAX_RANGE) return [token];
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to - from + 1 > MAX_RANGE) return [token];
     return Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
   }
 
@@ -76,12 +76,14 @@
   function getReady() {
     const names = getNames();
     window.roulette.setMarbles(names);
-    ready = names.length > 0;
+    marbleCount = window.roulette.getCount();
+    needsReset = false;
+    document.querySelector('#btnStart').disabled = marbleCount === 0;
     saveNames(names);
     applyWinnerSetting();
   }
 
-  // 구슬 수가 바뀔 때마다 다시 호출된다. 범위 클리핑은 roulette이 하고, 잘린 결과를 input에 되돌려 쓴다.
+  // 입력값은 유지하고 실제 당첨 범위만 현재 구슬 수에 맞춘다.
   // edited는 사용자가 방금 고친 범위 input('start' | 'end')
   function applyWinnerSetting(edited) {
     const rankInput = document.querySelector('#in_winningRank');
@@ -95,7 +97,7 @@
         start = end = 1;
         break;
       case 'last':
-        start = end = window.roulette.getCount();
+        start = end = marbleCount;
         break;
       case 'multi':
         start = parseInt(startInput.value, 10) || 1;
@@ -104,8 +106,10 @@
         if (end < start) {
           if (edited === 'end') {
             start = end;
+            startInput.value = start;
           } else {
             end = start;
+            endInput.value = end;
           }
         }
         break;
@@ -113,15 +117,17 @@
         start = end = parseInt(rankInput.value, 10) || 1;
     }
 
-    window.roulette.setWinnerRange(start - 1, end - 1);
-    const clipped = window.roulette.getWinnerRange();
-    // 범위 input은 여러명 모드일 때만 건드린다. 다른 모드가 덮어쓰면 사용자가 넣어둔 범위가 날아간다
-    if (winnerType === 'multi') {
-      startInput.value = clipped.start + 1;
-      endInput.value = clipped.end + 1;
-    } else {
-      rankInput.value = clipped.start + 1;
+    if (!needsReset) {
+      window.roulette.setWinnerRange(start - 1, end - 1);
     }
+    const clipRank = (rank) => Math.min(Math.max(1, rank), marbleCount);
+    const actualStart = clipRank(start);
+    const actualEnd = clipRank(end);
+    const status = document.querySelector('#winnerRangeStatus');
+    status.textContent = marbleCount && (actualStart !== start || actualEnd !== end)
+      ? `적용 순위 ${actualStart === actualEnd ? `${actualStart}등` : `${actualStart}~${actualEnd}등`}`
+      : '';
+    status.hidden = !status.textContent;
 
     document.querySelector('.btn-first-winner').classList.toggle('active', winnerType === 'first');
     document.querySelector('.btn-last-winner').classList.toggle('active', winnerType === 'last');
@@ -136,7 +142,8 @@
   }
 
 
-  let ready = false;
+  let marbleCount = 0;
+  let needsReset = false;
   let winnerType = 'first';
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -152,11 +159,11 @@
     const urlParams = new URLSearchParams(window.location.search);
     const namesFromUrl = urlParams.get('names');
 
-    if (namesFromUrl) {
+    if (namesFromUrl !== null) {
       document.querySelector('#in_names').value = namesFromUrl.replace(/,/g, '\n');
     } else {
       const savedNames = loadNames();
-      if (savedNames) {
+      if (savedNames !== null) {
         document.querySelector('#in_names').value = savedNames;
       }
     }
@@ -166,21 +173,17 @@
 
     document.querySelector('#in_names').addEventListener('blur', () => {
       const nameSource = getNames();
-      const nameSet = new Set();
-      const nameCounts = {};
+      const nameCounts = new Map();
       nameSource.forEach(nameSrc => {
         const name = parseName(nameSrc);
-        const key = name.weight > 1 ? `${name.name}/${name.weight}` : name.name;
-        if (!nameSet.has(key)) {
-          nameSet.add(key);
-          nameCounts[key] = 0;
-        }
-        nameCounts[key] += name.count;
+        if (!name.name || name.count === 0) return;
+        const key = name.weight !== 1 ? `${name.name}/${name.weight}` : name.name;
+        nameCounts.set(key, (nameCounts.get(key) ?? 0) + name.count);
       });
       const result = [];
-      Object.keys(nameCounts).forEach(key => {
-        if (nameCounts[key] > 1) {
-          result.push(`${key}*${nameCounts[key]}`);
+      nameCounts.forEach((count, key) => {
+        if (count > 1) {
+          result.push(`${key}*${count}`);
         } else {
           result.push(key);
         }
@@ -200,7 +203,10 @@
     });
 
     document.querySelector('#btnStart').addEventListener('click', () => {
-      if (!ready) return;
+      if (needsReset) getReady();
+      if (!marbleCount) return;
+      document.querySelector('#btnStart').disabled = true;
+      if (window.matchMedia('(max-width: 750px)').matches) setSettingsExpanded(false);
       document.querySelector('#settings').classList.add('hide');
       window.sfx.unlock(); // 소리는 사용자가 누른 순간에만 켤 수 있다 (꺼 두었으면 아무것도 안 한다)
       window.roulette.start(); // 녹화를 켰으면 start() 안에서 녹화부터 시작한다
@@ -274,9 +280,10 @@
     document.querySelector('#in_rangeEnd').addEventListener('change', () => selectWinnerType('multi', 'end'));
 
     window.roulette.addEventListener('goal', () => {
-      ready = false;
+      needsReset = true;
       setTimeout(() => {
         document.querySelector('#settings').classList.remove('hide');
+        document.querySelector('#btnStart').disabled = marbleCount === 0;
       }, 3000);
     });
 
@@ -286,11 +293,12 @@
 
     const toggleBtn = document.querySelector('#btnToggleSettings');
     const collapsible = document.querySelector('.collapsible-rows');
-    toggleBtn.addEventListener('click', () => {
-      collapsible.classList.toggle('collapsed');
-      toggleBtn.querySelector('.toggle-arrow').textContent =
-        collapsible.classList.contains('collapsed') ? '▲' : '▼';
-    });
+    function setSettingsExpanded(expanded) {
+      collapsible.classList.toggle('collapsed', !expanded);
+      toggleBtn.setAttribute('aria-expanded', String(expanded));
+      toggleBtn.querySelector('.toggle-arrow').textContent = expanded ? '▼' : '▲';
+    }
+    toggleBtn.addEventListener('click', () => setSettingsExpanded(collapsible.classList.contains('collapsed')));
 
     document.querySelector('#btnShuffle').click();
 
@@ -334,11 +342,11 @@
 <div id="settings" class="settings">
   <img class="peek mong-only" src="assets/mong/peek.png" alt="">
   <div class="right">
-    <button id="btnToggleSettings" class="btn-toggle-settings">
+    <button id="btnToggleSettings" class="btn-toggle-settings" aria-expanded="false" aria-controls="extraSettings">
       <span>설정</span>
       <i class="toggle-arrow">▲</i>
     </button>
-    <div class="collapsible-rows collapsed">
+    <div id="extraSettings" class="collapsible-rows collapsed">
       <div class="row row-toggles">
         <div class='toggle-item'>
           <label for='chkAutoRecording'>
@@ -375,6 +383,7 @@
           <input type="number" id="in_rangeEnd" value="3" min="1" aria-label="여러 명: 끝 순위" />
         </div>
       </div>
+      <p id="winnerRangeStatus" role="status" hidden></p>
       <div class="row">
         <label title="효과음은 출발·결승 직전 심장 소리·당첨 팡파르, 음악은 경주 중 배경음악입니다">
           <i class="icon sound"></i>
@@ -427,7 +436,7 @@
         <i class="icon shuffle"></i>
         <span>섞기</span>
       </button>
-      <button id="btnStart">
+      <button id="btnStart" disabled>
         <i class="icon play"></i>
         <span>시작</span>
       </button>

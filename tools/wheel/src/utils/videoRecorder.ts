@@ -12,6 +12,7 @@ export class VideoRecorder {
     this.videoStream = this.targetCanvas.captureStream();
     this.mediaRecorder = new MediaRecorder(this.videoStream, {
       videoBitsPerSecond: 6000000,
+      ...(MediaRecorder.isTypeSupported('video/mp4') ? { mimeType: 'video/mp4' } : {}),
     });
   }
 
@@ -21,25 +22,28 @@ export class VideoRecorder {
 
   public async start() {
     if (this.isRecording) return;
-    return new Promise<void>((rs) => {
+    return new Promise<void>((resolve, reject) => {
       this.chunks = [];
+      this.mediaRecorder.onerror = (event) => reject(event);
       this.mediaRecorder.ondataavailable = (e: BlobEvent) => {
         this.chunks.push(e.data);
       };
       this.mediaRecorder.onstop = () => {
-        const blob = new Blob(this.chunks, { type: 'video/mp4' });
+        const type = this.mediaRecorder.mimeType;
+        const extension = type.startsWith('video/mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(this.chunks, { type });
         const videoUrl = URL.createObjectURL(blob);
         const downloadLink = document.createElement('a');
         const d = new Date();
 
         downloadLink.href = videoUrl;
-        downloadLink.download = `dugeun_roulette_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.mp4`;
+        downloadLink.download = `dugeun_roulette_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${extension}`;
         downloadLink.click();
         downloadLink.remove();
         URL.revokeObjectURL(videoUrl);
       };
       this.mediaRecorder.onstart = () => {
-        rs();
+        resolve();
       };
       this.mediaRecorder.start();
     });

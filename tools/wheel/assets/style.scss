@@ -300,6 +300,18 @@ div.copyright {
     &:hover {
       background: var(--accent-hover);
     }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+  }
+
+  #winnerRangeStatus {
+    margin: 0 0 4px;
+    color: var(--sub);
+    font-size: 14px;
+    text-align: right;
   }
 
   #btnSound {
@@ -702,7 +714,8 @@ div.toast {
     width: calc(100% - 24px);
     padding: 12px;
     border-radius: 20px;
-    overflow: hidden;
+    max-height: calc(100dvh - 56px);
+    overflow-y: auto;
 
     .btn-toggle-settings {
       display: flex;
@@ -741,6 +754,7 @@ div.toast {
 
     div.left .actions {
       gap: 4px;
+      flex-wrap: wrap;
     }
 
     div.right div.row {

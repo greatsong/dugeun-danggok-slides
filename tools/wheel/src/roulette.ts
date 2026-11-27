@@ -35,6 +35,8 @@ function clipWinnerRange({ start, end }: WinnerRange, marbleCount: number): Winn
  */
 const RANK_EMA_SEC = 0.4;
 const RANK_MARGIN = 0.25;
+// 여러 구슬이 결승 입구에 몰려도 슬로모션이 경기 내내 이어지지 않게 한다.
+const MAX_SLOW_MOTION_MS = 2500;
 
 export class Roulette extends EventTarget {
   private _marbles: Marble[] = [];
@@ -44,6 +46,7 @@ export class Roulette extends EventTarget {
 
   private _updateInterval = 10;
   private _timeScale = 1;
+  private _slowMotionMs = 0;
   private _speed = 1;
 
   private _winners: Marble[] = [];
@@ -78,7 +81,7 @@ export class Roulette extends EventTarget {
   private _uiObjects: UIObject[] = [];
 
   private _autoRecording: boolean = false;
-  private _recorder!: VideoRecorder;
+  private _recorder?: VideoRecorder;
 
   private physics!: IPhysics;
 
@@ -132,10 +135,7 @@ export class Roulette extends EventTarget {
     if (!this._lastTime) this._lastTime = Date.now();
     const currentTime = Date.now();
 
-    this._elapsed += (currentTime - this._lastTime) * this._speed * this.fastForwarder.speed;
-    if (this._elapsed > 100) {
-      this._elapsed %= 100;
-    }
+    this._elapsed = Math.min(100, this._elapsed + (currentTime - this._lastTime) * this._speed * this.fastForwarder.speed);
     this._lastTime = currentTime;
 
     // _timeScale 은 _updateMarbles 에서 갱신되지만 물리 스텝 크기는 이 프레임 시작값으로 고정된다.
@@ -264,7 +264,8 @@ export class Roulette extends EventTarget {
     const focus = this._focusOnRival ? rival : target;
     this._goalDist = Math.abs(stage.zoomY - (focus ? focus.y : 0));
     this._zoomIntensity = zones ? (focus ? intensityOf(focus) : 0) : null;
-    this._timeScale = this._calcTimeScale();
+    this._timeScale = this._isRunning && this._slowMotionMs < MAX_SLOW_MOTION_MS ? this._calcTimeScale() : 1;
+    if (this._timeScale < 1) this._slowMotionMs += deltaTime;
 
     this._marbles = this._marbles.filter((marble) => marble.y <= stage.goalY);
 
@@ -308,7 +309,7 @@ export class Roulette extends EventTarget {
       })
     );
     setTimeout(() => {
-      this._recorder.stop();
+      this._recorder?.stop();
     }, 1000);
   }
 
@@ -328,7 +329,7 @@ export class Roulette extends EventTarget {
     }
     if (this._winners.length < this._winnerRange.end + 1 && this._goalDist < zoomThreshold) {
       if (
-        this._marbles[this._focusOnRival ? this._rivalIndex : targetIndex].y >
+        (this._marbles[this._focusOnRival ? this._rivalIndex : targetIndex]?.y ?? -Infinity) >
           this._stage.zoomY - zoomThreshold * 1.2 &&
         (this._marbles[targetIndex - 1] || this._marbles[targetIndex + 1])
       ) {
@@ -365,8 +366,6 @@ export class Roulette extends EventTarget {
   }
 
   private async _init() {
-    this._recorder = new VideoRecorder(this._renderer.canvas);
-
     this.physics = new Box2dPhysics();
     await this.physics.init();
 
@@ -467,6 +466,7 @@ export class Roulette extends EventTarget {
   public async startRecording() {
     if (!this._autoRecording) return;
     try {
+      this._recorder ??= new VideoRecorder(this._renderer.canvas);
       await this._recorder.start();
     } catch (e) {
       console.error('recording failed to start', e);
@@ -474,12 +474,14 @@ export class Roulette extends EventTarget {
   }
 
   public start() {
+    if (this._isRunning || !this._marbles.length) return;
     this._isRunning = true;
     this._winnerRange = clipWinnerRange(options.winnerRange, this._marbles.length);
     this._camera.startFollowingMarbles();
 
     if (this._autoRecording) {
-      this._recorder.start().then(() => {
+      this.startRecording().then(() => {
+        if (!this._isRunning) return;
         this.physics.start();
         this._marbles.forEach((marble) => (marble.isActive = true));
       });
@@ -621,11 +623,14 @@ export class Roulette extends EventTarget {
   }
 
   public reset() {
+    this._isRunning = false;
     this.clearMarbles();
     this._clearMap();
     this._loadMap();
     this._goalDist = Infinity;
     this._focusOnRival = false;
+    this._timeScale = 1;
+    this._slowMotionMs = 0;
   }
 
   public getCount() {
